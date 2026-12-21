@@ -83,11 +83,17 @@ WATER_WH_PER_1K_INPUT = 0.22
 WATER_WH_PER_1K_OUTPUT = 2.2
 WATER_BASELINE_INPUT_PRICE = 3.0  # $/MTok of the Sonnet-class anchor
 
-# (cost, water, energy, CO₂e); --icons picks the set.
+# (cost, water, energy, CO₂e); --icons picks the set. A one-column glyph
+# takes a space to match an emoji's two columns. Icons sit in dim text, so
+# a colored glyph ends by turning dim back on; CO₂e takes the plain text
+# color. powerline_join maps these ANSI colors to its palette.
+NERD_GLYPHS = ("\uf155", "\uf043", "\uf1e6", "\U000f07e4")  # nf-fa-dollar, nf-fa-tint, nf-fa-plug, nf-md-molecule_co2
 ICON_SETS = {
     "emoji": ("💰", "💧", "🔌", "🏭"),
-    # nf-fa-dollar, nf-fa-tint, nf-fa-plug, nf-md-molecule_co2
-    "nerd": ("\uf155", "\uf043", "\uf1e6", "\U000f07e4"),
+    "nerd": tuple(f"{glyph} " for glyph in NERD_GLYPHS),
+    "nerd-color": tuple(
+        f"{RESET}{color}{glyph} {RESET}{DIM}" for color, glyph in zip((GREEN, BLUE, YELLOW, ""), NERD_GLYPHS)
+    ),
 }
 COST_ICON, WATER_ICON, ENERGY_ICON, CO2_ICON = ICON_SETS["emoji"]
 
@@ -1354,8 +1360,8 @@ def main():
     )
     parser.add_argument(
         "--icons", choices=list(ICON_SETS), default="emoji",
-        help="Icons for cost, water, energy and CO₂e: emoji, or nerd for "
-             "Nerd Font glyphs (default: emoji)",
+        help="Icons for cost, water, energy and CO₂e: emoji, nerd for "
+             "Nerd Font glyphs, or nerd-color for colored ones (default: emoji)",
     )
     parser.add_argument(
         "--sync", action="store_true",
@@ -1400,7 +1406,8 @@ def main():
         print(f"Scanning transcripts in {TRANSCRIPT_DIR}…", file=sys.stderr)
         sessions, total, water = sync_historical_costs()
         print(
-            f"Done: {sessions} sessions, {' / '.join([fmt_cost(total), *footprint_parts(water, args)])} billing period total",
+            f"Done: {sessions} sessions, {' / '.join([fmt_cost(total), *footprint_parts(water, args)])} "
+            f"billing period total{RESET}",
             file=sys.stderr,
         )
         return

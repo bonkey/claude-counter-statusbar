@@ -258,11 +258,21 @@ class FootprintTests(IsolatedTestCase):
 
     def test_nerd_icons_replace_the_emoji(self):
         out = self.render_session("--icons=nerd")
-        for emoji, glyph in zip(sl.ICON_SETS["emoji"], sl.ICON_SETS["nerd"]):
+        for emoji, glyph in zip(sl.ICON_SETS["emoji"], sl.NERD_GLYPHS):
             self.assertNotIn(emoji, out)
-            self.assertIn(glyph, out)
+            self.assertIn(f"{glyph} ", out)
         self.render_session()
         self.assertEqual(sl.WATER_ICON, "💧")
+
+    def test_colored_nerd_icons_return_to_dim_text(self):
+        out = self.render_session("--icons=nerd-color")
+        self.assertIn(f"{sl.RESET}{sl.BLUE}{sl.NERD_GLYPHS[1]} {sl.RESET}{sl.DIM}", out)
+        self.assertIn(f"{sl.RESET}{sl.NERD_GLYPHS[3]} {sl.RESET}{sl.DIM}", out)
+
+    def test_colored_nerd_icons_take_the_ribbon_palette(self):
+        out = self.render_session("--icons=nerd-color", "--powerline", "--powerline-theme=dark")
+        water = sl.POWERLINE_PALETTES["dark"]["fg"][sl.BLUE]
+        self.assertIn(f"{sl._truecolor_fg(*water)}{sl.NERD_GLYPHS[1]} ", out)
 
 
 def assistant(request_id, model, usage, session_id=SID):

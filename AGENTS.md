@@ -55,7 +55,7 @@ Single Python package, no external dependencies. Installable directly from git v
 | `--no-water` | off | Disable estimated water footprint display |
 | `--no-energy` | off | Disable estimated energy display |
 | `--no-co2` | off | Disable estimated CO₂e emissions display |
-| `--icons` | `emoji` | Icons for cost, water, energy and CO₂e: emoji, or nerd for Nerd Font glyphs |
+| `--icons` | `emoji` | Icons for cost, water, energy and CO₂e: emoji, nerd for Nerd Font glyphs, or nerd-color for colored ones |
 | `--effort-icons` | `arrows` | Effort preset (arrows, bubbles, style) or 4 custom icons comma-separated |
 | `--billing-day` | `1` | Day of month billing resets |
 | `--sync` | off | Scan historical transcripts to backfill cost data, then exit |
