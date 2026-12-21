@@ -18,7 +18,7 @@ A statusline for [Claude Code](https://claude.ai/code) showing token usage, cost
 - **Token progress bar** — Context usage with color-coded warnings (blue → yellow → red)
 - **Colored percentages** — Shaded green → orange → red as usage grows (`--no-pct-color` to disable)
 - **Estimated API cost** — What this session would cost on the Anthropic API, as Claude Code estimates it, shown as `💰0.10`
-- **Water footprint** — Estimated liters of water your tokens consume (data-center cooling + electricity generation), for the session (`💧7.7L`) and the billing period (`💧1.3kL/mo`)
+- **Water, energy and CO₂e footprint** — Estimated water your tokens consume (data-center cooling + electricity generation), the electricity behind it, and the grid's CO₂e emissions, for the session (`💧494mL 🔌142Wh 🏭50g`) and the billing period (`💧1.3kL/mo 🔌374kWh/mo 🏭131kg/mo`). `--icons=nerd` shows Nerd Font glyphs instead of emoji
 - **Session usage bar (5h)** — Rolling 5-hour rate limit utilization with reset countdown + accumulated API cost. Hidden on Ultra accounts, which have no 5-hour limit, or shown as `5h ∞` with `--no-hide-absent-5h`
 - **Weekly usage bar (7d)** — Rolling 7-day rate limit utilization with reset countdown + accumulated API cost
 - **Billing period total** — Accumulated cost for the current billing cycle (resets on configurable billing day)
@@ -82,6 +82,9 @@ Do not put `uvx --from git+…` in the status line command. uv then fetches the 
 | `--no-cost` | off | Disable estimated API cost display |
 | `--no-total` | off | Disable billing period total cost display |
 | `--no-water` | off | Disable estimated water footprint display |
+| `--no-energy` | off | Disable estimated energy display |
+| `--no-co2` | off | Disable estimated CO₂e emissions display |
+| `--icons` | `emoji` | Icons for cost, water, energy and CO₂e: `emoji` (`💰💧🔌🏭`) or `nerd` (Nerd Font glyphs `nf-fa-dollar`, `nf-fa-tint`, `nf-fa-plug`, `nf-md-molecule_co2`) |
 | `--billing-day` | `1` | Day of month billing resets |
 | `--effort-icons` | `arrows` | Effort preset (`arrows`, `circles`, `bubbles`, `style`) or custom icons comma-separated (one per tier, low→ultracode) |
 | `--sync` | off | Scan historical transcripts to backfill cost data, then exit |
@@ -143,9 +146,9 @@ Run `claude-counter --sync` to backfill historical costs from Claude Code transc
 
 The session cost is `cost.total_cost_usd` from Claude Code, its own estimate at list price. Each session's latest cost is stored in `~/.claude/.claude-counter-cost-state.json`, and their sum is the billing period total (`/mo`). `--sync` takes each session's total from the `cost-state` entry Claude Code writes into the transcript when a session ends. It is the same figure the status line shows, and it includes calls the transcript leaves out, such as away summaries and compaction. A session that Claude Code moves into a background session is counted once, in the continuation, whose total includes it: the status line drops the original's stored total when it refreshes the continuation, and `--sync` drops it once the continuation has a total. Sessions without a `cost-state` entry (older Claude Code versions, or sessions that have not ended) are priced per request at LiteLLM's rates for the model: input, output, cache reads, and 5-minute or 1-hour cache writes, plus any advisor calls at the advisor's model. That misses the calls the transcript leaves out, so those sessions come out below Claude Code's figure until the status line records it. A scan keeps a larger cost the status line stored for such a session, or for a resumed session whose transcript has requests after its last `cost-state` entry, and keeps this period's sessions whose transcripts it cannot find, such as ones Claude Code has deleted.
 
-### Water footprint
+### Water, energy and CO₂e footprint
 
-The `💧` segments estimate how many liters of water your token usage consumes: for the session, from its transcript and its subagents' transcripts on each update (`💧7.7L`), and accumulated per billing period (`💧1.4kL/mo`). The calculation has two steps: tokens → energy, then energy → water.
+The `💧` segments estimate how many liters of water your token usage consumes: for the session, from its transcript and its subagents' transcripts on each update (`💧7.7L`), and accumulated per billing period (`💧1.4kL/mo`). The `🔌` and `🏭` segments beside them show the energy the estimate rests on and the CO₂e the grid emits generating it. The calculation has two steps: tokens → energy, then energy → water and CO₂e.
 
 **Step 1 — tokens → energy.** The energy rates are anchored on the only published *measured* Claude figure: ["How Hungry is AI?" (2025)](https://arxiv.org/html/2505.09598v1) benchmarked Claude Sonnet at ~5.5 Wh for a 10k-input/1.5k-output query. Splitting that between prefill and decode (a decoded token costs roughly 10× a prefilled one — generation is sequential, prompt reading is parallel) gives:
 
@@ -155,29 +158,35 @@ The `💧` segments estimate how many liters of water your token usage consumes:
 | Cache read | 0.022 Wh / 1k | skips prefill — 10% of plain input |
 | Output | 2.2 Wh / 1k | sequential decode, ~10× prefill per token |
 
-Those are Sonnet-class rates. Each model is scaled by its API input price relative to the measured Sonnet's $3/MTok, as a rough proxy for model compute: Haiku ⅓×, Sonnet 5 ⅔×, Opus 5.5 1.33×, Fable 3.33×.
+Those are Sonnet-class rates. Each model is scaled by its API input price relative to the measured Sonnet's $3/MTok, as a rough proxy for model compute: Haiku 5.5 1/30×, Sonnet 5.5 ⅔×, Opus 5.5 1.33×, Fable 5.2 2.67×.
 
-**Step 2 — energy → water.** Data centers consume water in two places, added up per the standard academic model ([Li et al. 2023](https://arxiv.org/pdf/2304.03271)):
+**Step 2 — energy → water.** Data centers consume water in two places, added up per the standard academic model ([Li et al. 2023](https://arxiv.org/pdf/2304.03271)), which [OpenAI's inference study](https://cdn.openai.com/pdf/inference-energy-and-water-use.pdf) also uses:
 
 ```
 water = energy × (WUE_onsite / PUE + WUE_offsite)
-      = energy × (0.30 / 1.12  +  3.14)  ≈  energy × 3.4 L/kWh
+      = energy × (0.39 / 1.16  +  3.14)  ≈  energy × 3.5 L/kWh
 ```
 
-- `WUE_onsite` = 0.30 L/kWh — water evaporated by the data center's own cooling towers, per unit of *total facility* energy. Dividing by `PUE` = 1.12 (power usage effectiveness, facility energy ÷ server energy) converts it to per-server-energy terms.
-- `WUE_offsite` = 3.14 L/kWh — water evaporated generating the electricity itself (hydro reservoirs, thermal plant cooling; US grid average). This term dominates ~12:1.
+- `energy` is measured at the facility meter, so it includes cooling and other overhead.
+- `WUE_onsite` = 0.39 L/kWh — water evaporated by the data center's own cooling, per kWh of *IT* (server) energy. Dividing by `PUE` = 1.16 (power usage effectiveness, facility energy ÷ IT energy) makes it per kWh of facility energy. OpenAI's study implies both for its July 2026 fleet: a mean query used 2.9 Wh, 2.5 Wh of it IT energy, and 0.97 mL of onsite water.
+- `WUE_offsite` = 3.14 L/kWh — water evaporated generating the electricity itself (hydro reservoirs, thermal plant cooling; Li et al.'s US grid average). This term dominates ~9:1.
 
-**Worked example** — a Fable 5.1 session with 10k plain input, 20k cache-write, 120k cache-read, and 20k output tokens:
+OpenAI estimated power-plant water for its US sites only, so its figures give no exact `WUE_offsite`. Its mean query's 11 mL of grid water, or 5.7 mL when hydropower counts no water, over 2.9 Wh implies 2.0–3.8 L/kWh. The 3.14 sits inside that band.
+
+**Step 3 — energy → CO₂e.** The grid emits 0.35 kg CO₂e per kWh: the US average, location-based, from [EPA eGRID2023](https://www.epa.gov/egrid/summary-data) (770.9 lb/MWh). Clean-energy purchases are not subtracted; OpenAI found that counting them lowers its Google sites' emissions by 89%.
+
+**Worked example** — a Fable 5.2 session with 10k plain input, 20k cache-write, 120k cache-read, and 20k output tokens:
 
 ```
-energy = 3.33 × (10 × 0.22  +  20 × 0.22  +  120 × 0.022  +  20 × 2.2)   [Fable scale × Wh]
-       = 3.33 × (2.2 + 4.4 + 2.64 + 44) = 3.33 × 53.2 Wh ≈ 177 Wh
-water  = 0.177 kWh × 3.4 L/kWh ≈ 0.6 L   →   💧605mL
+energy = 2.67 × (10 × 0.22  +  20 × 0.22  +  120 × 0.022  +  20 × 2.2)   [Fable scale × Wh]
+       = 2.67 × (2.2 + 4.4 + 2.64 + 44) = 2.67 × 53.2 Wh ≈ 142 Wh   →   🔌142Wh
+water  = 0.142 kWh × 3.48 L/kWh ≈ 0.49 L                              →   💧494mL
+CO₂e   = 0.142 kWh × 0.35 kg/kWh ≈ 50 g                               →   🏭50g
 ```
 
-Note that output tokens dominate the footprint even though input tokens dominate the count — and cache reads, the bulk of a Claude Code session, are nearly free.
+Note that output tokens dominate the footprint even though input tokens dominate the count. A cache read, the bulk of a Claude Code session's tokens, costs a tenth of an input token. OpenAI counts no energy for cached tokens, but it divides each server's whole energy among the uncached and generated tokens, so their rate already includes the cost of a cached context. The Sonnet anchor here is a short, uncached query, so the cache-read term is what grows with a long cached context. In typical sessions it makes up about a third of the energy.
 
-Treat it as an order-of-magnitude estimate: published figures span ~1000× depending on scope — [Google reports 0.26 mL per median Gemini prompt](https://cloud.google.com/blog/products/infrastructure/measuring-the-environmental-impact-of-ai-inference) (onsite cooling only), while [Mistral's full lifecycle analysis](https://mistral.ai/news/our-contribution-to-a-global-environmental-standard-for-ai/) reports 45 mL per 400-token response (includes amortized training and hardware). This estimate sits in between, counting cooling + electricity generation but not hardware manufacturing or training. Disable with `--no-water`.
+Treat it as an order-of-magnitude estimate: published figures span ~1000× depending on scope. [Google reports 0.26 mL per median Gemini prompt](https://cloud.google.com/blog/products/infrastructure/measuring-the-environmental-impact-of-ai-inference), counting onsite cooling only. [OpenAI's study](https://openai.com/index/how-much-water-and-electricity-does-ai-use/) reports a median ChatGPT or Codex query at 0.33 Wh, 0.002 mL of onsite water and 0.91 mL of power-plant water, and a mean query at 2.9 Wh, 0.97 mL and 11 mL; a few long agentic tasks pull the mean up. [Mistral's full lifecycle analysis](https://mistral.ai/news/our-contribution-to-a-global-environmental-standard-for-ai/) reports 45 mL per 400-token response, including amortized training and hardware. This estimate counts cooling and electricity generation, but not hardware manufacturing or training. Disable the figures with `--no-water`, `--no-energy` and `--no-co2`.
 
 ### Pricing
 
@@ -187,7 +196,7 @@ Rate limit utilization (session 5h and weekly 7d) is read from the native `rate_
 
 ### Terminal rendering
 
-The status line is built to be safe for Claude Code's TUI renderer: it emits a **single line** of plain text plus SGR colour codes only — no cursor-movement, screen-clear, OSC, or other escape sequences. Externally-sourced text (git branch, directory, session name, model name) is stripped of control characters before display, and the whole line is truncated to the terminal width Claude Code reports via `COLUMNS` (with an `…` ellipsis) so it never wraps onto a second row. The default `arrows` effort preset and the geometric bar glyphs are width-safe; the `bubbles` preset, the `⚡` fastMode suffix, the `💰` cost indicator and the `💧` water indicator use full-width emoji, whose rendered width some terminals measure differently.
+The status line is built to be safe for Claude Code's TUI renderer: it emits a **single line** of plain text plus SGR colour codes only — no cursor-movement, screen-clear, OSC, or other escape sequences. Externally-sourced text (git branch, directory, session name, model name) is stripped of control characters before display, and the whole line is truncated to the terminal width Claude Code reports via `COLUMNS` (with an `…` ellipsis) so it never wraps onto a second row. The default `arrows` effort preset and the geometric bar glyphs are width-safe; the `bubbles` preset, the `⚡` fastMode suffix, and the `💰` cost, `💧` water, `🔌` energy and `🏭` CO₂e indicators use full-width emoji, whose rendered width some terminals measure differently. `--icons=nerd` replaces the four indicators with one-column Nerd Font glyphs, which need a Nerd Font.
 
 The default powerline ribbon draws its arrows with the Private Use Area glyphs U+E0B0 and U+E0B1 (one column each). They need a [Nerd Font](https://www.nerdfonts.com/) or a powerline-patched font, or a terminal that draws them itself, such as Ghostty. Other fonts show missing-glyph boxes instead; `--no-powerline` uses plain separator characters. The ribbon sets its own background and text colors, so pick the palette that suits the terminal with `--powerline-theme`. The script runs without access to the terminal and cannot ask it for its background color.
 

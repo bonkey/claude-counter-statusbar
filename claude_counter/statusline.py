@@ -59,25 +59,37 @@ CRIT_PCT = 95
 CACHE_READ_FACTOR = 0.10  # energy of a cache read relative to plain input
 BILLING_DAY = 1  # default, overridable via --billing-day
 
-# ── Water footprint model ─────────────────────────────────────────────
-# water = energy × (WUE_onsite / PUE + WUE_offsite)
-# (Li et al. 2023 arXiv:2304.03271; "How Hungry is AI?" arXiv:2505.09598).
-# Onsite = data-center cooling (~0.30 L/kWh hyperscaler avg, PUE ~1.12);
-# offsite = water evaporated generating the electricity (~3.14 L/kWh US
-# grid) — offsite dominates. Google's Gemini disclosure counts onsite
-# only, which is why its per-prompt figure is ~10× lower.
-WATER_L_PER_KWH = 0.30 / 1.12 + 3.142  # ≈ 3.41
+# ── Footprint model: energy, water, CO₂e ──────────────────────────────
+# water = energy × (WUE_onsite / PUE + WUE_offsite), with energy at the
+# facility meter (Li et al. 2023 arXiv:2304.03271; OpenAI 2026,
+# "Inference Water and Energy Use"). WUE_onsite is cooling water per IT
+# kWh; dividing by PUE makes it per facility kWh. OpenAI's fleet
+# figures imply WUE 0.39 L/kWh and PUE 1.16 (a 2.9 Wh mean query used
+# 2.5 Wh of IT energy and 0.97 mL of onsite water). WUE_offsite is the water
+# evaporated generating the electricity: Li et al.'s US grid average,
+# inside the 2.0–3.8 L/kWh band OpenAI's US-only figures imply.
+WATER_L_PER_KWH = 0.388 / 1.16 + 3.142  # ≈ 3.48
+# US grid average, location-based: EPA eGRID2023, 770.9 lb CO₂e/MWh.
+CO2_KG_PER_KWH = 0.35
 
 # Inference energy per token, anchored on the measured Claude Sonnet
 # figure from arXiv:2505.09598 (~5.5 Wh per 10k-input/1.5k-output query,
 # assuming decode ≈ 10× prefill per token). Other Anthropic tiers are
 # scaled by relative API input price as a rough compute-size proxy.
-# Cache reads skip prefill compute → same discount as the cost model.
+# A cache read skips prefill and costs CACHE_READ_FACTOR of an input
+# token: the anchor query was short and uncached, so this term is what
+# grows with a long cached context.
 WATER_WH_PER_1K_INPUT = 0.22
 WATER_WH_PER_1K_OUTPUT = 2.2
 WATER_BASELINE_INPUT_PRICE = 3.0  # $/MTok of the Sonnet-class anchor
-WATER_ICON = "💧"
-COST_ICON = "💰"
+
+# (cost, water, energy, CO₂e); --icons picks the set.
+ICON_SETS = {
+    "emoji": ("💰", "💧", "🔌", "🏭"),
+    # nf-fa-dollar, nf-fa-tint, nf-fa-plug, nf-md-molecule_co2
+    "nerd": ("\uf155", "\uf043", "\uf1e6", "\U000f07e4"),
+}
+COST_ICON, WATER_ICON, ENERGY_ICON, CO2_ICON = ICON_SETS["emoji"]
 
 BAR_STYLES = {
     "bar":    ("█", "░", None, None),
@@ -165,7 +177,7 @@ FRAC_BLEND_RGB = (0, 0, 0)  # the partial bar cell blends from this toward the f
 # USD per MTok: (input, output, cache read, 5-minute cache write, 1-hour cache write).
 # Cache reads cost 0.025× input on Fable, 0.05× on Opus and Sonnet, 0.1× on Haiku.
 FALLBACK_PRICING = {
-    "fable":  (10.0, 50.0, 0.25, 12.5, 20.0),
+    "fable":  (8.0, 40.0, 0.2, 10.0, 16.0),
     "opus":   (4.0, 20.0, 0.2, 5.0, 8.0),
     "sonnet": (2.0, 10.0, 0.1, 2.5, 4.0),
     "haiku":  (0.1, 0.5, 0.01, 0.125, 0.2),
@@ -300,17 +312,30 @@ def fmt_cost(usd):
     return f"{COST_ICON}0.00"
 
 
+def _fmt_metric(value, units):
+    """Format value, given in units[1], in units[0] (×1000) below 1 and in units[2] (÷1000) from 1000."""
+    small = value * 1000
+    if small <= 0:
+        return f"0{units[0]}"
+    if small < 1000:
+        return f"{max(1, round(small))}{units[0]}"
+    if value < 100:
+        return f"{value:.1f}{units[1]}"
+    if value < 1000:
+        return f"{value:.0f}{units[1]}"
+    return f"{value / 1000:.1f}{units[2]}"
+
+
 def fmt_water(liters):
-    ml = liters * 1000
-    if ml <= 0:
-        return "0mL"
-    if ml < 1000:
-        return f"{max(1, round(ml))}mL"
-    if liters < 100:
-        return f"{liters:.1f}L"
-    if liters < 1000:
-        return f"{liters:.0f}L"
-    return f"{liters / 1000:.1f}kL"
+    return _fmt_metric(liters, ("mL", "L", "kL"))
+
+
+def fmt_energy(kwh):
+    return _fmt_metric(kwh, ("Wh", "kWh", "MWh"))
+
+
+def fmt_co2(kg):
+    return _fmt_metric(kg, ("g", "kg", "t"))
 
 
 def pct_color(pct):
@@ -564,6 +589,29 @@ def estimate_water_liters(model_name, total_input, total_output, cache_read, cac
         + (total_output / 1000) * WATER_WH_PER_1K_OUTPUT
     )
     return (energy_wh / 1000) * WATER_L_PER_KWH
+
+
+def footprint(water_liters):
+    """Return the energy (kWh) and CO₂e (kg) behind a water estimate.
+
+    All three are proportional to the estimated energy, so the stored water
+    totals carry the energy and CO₂e too.
+    """
+    kwh = water_liters / WATER_L_PER_KWH
+    return kwh, kwh * CO2_KG_PER_KWH
+
+
+def footprint_parts(water_liters, args, suffix=""):
+    """Water, energy and CO₂e texts for the figures args leaves on."""
+    kwh, co2 = footprint(water_liters)
+    parts = []
+    if not args.no_water:
+        parts.append(f"{WATER_ICON}{fmt_water(water_liters)}{suffix}")
+    if not args.no_energy:
+        parts.append(f"{ENERGY_ICON}{fmt_energy(kwh)}{suffix}")
+    if not args.no_co2:
+        parts.append(f"{CO2_ICON}{fmt_co2(co2)}{suffix}")
+    return parts
 
 
 def usage_segment(label, pct, resets_at, style_name, cost=None, show_pct=True, color=True):
@@ -870,7 +918,7 @@ def fetch_and_update_pricing(force=False):
 
     # Map model patterns to LiteLLM keys
     model_map = {
-        "fable": "claude-fable-5-1",
+        "fable": "claude-fable-5-2",
         "opus": "claude-opus-5-5",
         "sonnet": "claude-sonnet-5-5",
         "haiku": "claude-haiku-5-5",
@@ -1297,6 +1345,19 @@ def main():
         help="Disable estimated water footprint display",
     )
     parser.add_argument(
+        "--no-energy", action="store_true",
+        help="Disable estimated energy display",
+    )
+    parser.add_argument(
+        "--no-co2", action="store_true",
+        help="Disable estimated CO₂e emissions display",
+    )
+    parser.add_argument(
+        "--icons", choices=list(ICON_SETS), default="emoji",
+        help="Icons for cost, water, energy and CO₂e: emoji, or nerd for "
+             "Nerd Font glyphs (default: emoji)",
+    )
+    parser.add_argument(
         "--sync", action="store_true",
         help="Scan historical transcripts to backfill cost data, then exit",
     )
@@ -1326,6 +1387,8 @@ def main():
     if args.billing_day is not None:
         global BILLING_DAY
         BILLING_DAY = args.billing_day
+    global COST_ICON, WATER_ICON, ENERGY_ICON, CO2_ICON
+    COST_ICON, WATER_ICON, ENERGY_ICON, CO2_ICON = ICON_SETS[args.icons]
 
     # ── Sync mode (standalone) ────────────────────────────────────
     if args.sync:
@@ -1337,7 +1400,7 @@ def main():
         print(f"Scanning transcripts in {TRANSCRIPT_DIR}…", file=sys.stderr)
         sessions, total, water = sync_historical_costs()
         print(
-            f"Done: {sessions} sessions, {fmt_cost(total)} / {WATER_ICON}{fmt_water(water)} billing period total",
+            f"Done: {sessions} sessions, {' / '.join([fmt_cost(total), *footprint_parts(water, args)])} billing period total",
             file=sys.stderr,
         )
         return
@@ -1457,18 +1520,18 @@ def main():
     total_tokens = total_input + total_output
     pct_str = fmt_pct(used_pct, args.pct_color)
 
-    # Session cost as Claude Code estimates it, and water from the session's
-    # transcript (grouped with token bar, no separator)
+    # Session cost as Claude Code estimates it, and water, energy and CO₂e
+    # from the session's transcript (grouped with token bar, no separator)
     cost_str = ""
     session_api_cost = (data.get("cost") or {}).get("total_cost_usd") or 0.0
     if not args.no_cost and session_api_cost > 0:
         cost_str = f" {DIM}{fmt_cost(session_api_cost)}{RESET}"
     transcript_path = data.get("transcript_path")
     water, sources = read_transcript(transcript_path) if transcript_path else (0.0, set())
-    if args.no_water:
+    if args.no_water and args.no_energy and args.no_co2:
         water = 0.0
     if water > 0:
-        cost_str += f" {DIM}{WATER_ICON}{fmt_water(water)}{RESET}"
+        cost_str += f" {DIM}{' '.join(footprint_parts(water, args))}{RESET}"
 
     if context_size >= 1_000_000:
         ctx_size_label = f"{context_size // 1_000_000}M"
@@ -1524,13 +1587,13 @@ def main():
                     show_pct=args.percent, color=args.pct_color,
                 ))
 
-    # ── Billing period totals (cost + water) ──────────────────
+    # ── Billing period totals (cost, water, energy, CO₂e) ─────
     if not args.no_total:
         totals = []
         if not args.no_cost and billing_cost > 0:
             totals.append(f"{fmt_cost(billing_cost)}/mo")
-        if not args.no_water and billing_water > 0:
-            totals.append(f"{WATER_ICON}{fmt_water(billing_water)}/mo")
+        if billing_water > 0:
+            totals += footprint_parts(billing_water, args, "/mo")
         if totals:
             parts.append(f"{DIM}{' '.join(totals)}{RESET}")
 

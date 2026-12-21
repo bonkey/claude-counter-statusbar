@@ -21,7 +21,7 @@ Claude Counter is a Claude Code statusline script that displays:
 - Bold segment labels (`ctx`, `5h`, `7d`)
 - Daily cost bar (1d) with configurable budget
 - Weekly cost bar (7d) with configurable budget
-- Estimated water footprint (session, from its transcript, and billing period)
+- Estimated water, energy and CO₂e footprint (session, from its transcript, and billing period), with emoji or Nerd Font icons (`--icons`)
 
 Single Python package, no external dependencies. Installable directly from git via `uv tool install` or `pipx install`.
 
@@ -53,6 +53,9 @@ Single Python package, no external dependencies. Installable directly from git v
 | `--no-cost` | off | Disable estimated API cost display |
 | `--no-total` | off | Disable billing period total cost display |
 | `--no-water` | off | Disable estimated water footprint display |
+| `--no-energy` | off | Disable estimated energy display |
+| `--no-co2` | off | Disable estimated CO₂e emissions display |
+| `--icons` | `emoji` | Icons for cost, water, energy and CO₂e: emoji, or nerd for Nerd Font glyphs |
 | `--effort-icons` | `arrows` | Effort preset (arrows, bubbles, style) or 4 custom icons comma-separated |
 | `--billing-day` | `1` | Day of month billing resets |
 | `--sync` | off | Scan historical transcripts to backfill cost data, then exit |
@@ -69,9 +72,9 @@ The session cost (`💰` segment) is `cost.total_cost_usd` from Claude Code's st
 
 Sessions without a `cost-state` are priced per request. Pricing is auto-fetched from LiteLLM and cached in `~/.claude/.claude-counter-pricing-cache.json` (24h TTL) as five USD-per-MTok rates per model: input, output, cache read, 5-minute cache write, 1-hour cache write. Cache read rates differ by model (0.025× input on Fable, 0.05× on Opus and Sonnet, 0.1× on Haiku). A request's cache writes are split by `cache_creation.ephemeral_5m_input_tokens`; the rest are priced as 1-hour. Advisor calls appear only in `usage.iterations` (type `advisor_message`, with their own `model`) and are priced at that model.
 
-## Water footprint
+## Water, energy and CO₂e footprint
 
-Estimated liters of water per billing period (`💧` segment, `--no-water` to disable). Equation: `water = energy × (WUE_onsite/PUE + WUE_offsite) ≈ energy × 3.4 L/kWh`. Energy per token is anchored on the measured Claude Sonnet figure from arXiv:2505.09598 (0.22 Wh/1k input, 2.2 Wh/1k output), scaled per Anthropic tier by relative API input price; cache reads at 10% of input energy. Per-session water is stored in `billing_water` in the cost state. The status line computes it on each refresh from the session's transcript (`transcript_path`) and its `subagents/*.jsonl`, deduplicated by `requestId`, and shows it after the session cost. `--sync` uses the `cost-state` entry's per-model token counts (`modelUsage`) when present, else the transcript's requests.
+Estimated liters of water per billing period (`💧` segment, `--no-water` to disable). Equation: `water = energy × (WUE_onsite/PUE + WUE_offsite) ≈ energy × 3.48 L/kWh`, with WUE 0.39 L per IT kWh and PUE 1.16 implied by OpenAI's inference study (2026) and the US grid's 3.14 L/kWh. Energy per token is anchored on the measured Claude Sonnet figure from arXiv:2505.09598 (0.22 Wh/1k input, 2.2 Wh/1k output), scaled per Anthropic tier by relative API input price; cache reads at 10% of input energy. The `🔌` energy and `🏭` CO₂e segments (0.35 kg/kWh, EPA eGRID2023 US average) are derived from the water figure by `footprint()`, so the cost state stores water only. Per-session water is stored in `billing_water` in the cost state, unless `--no-water`, `--no-energy` and `--no-co2` are all set. The status line computes it on each refresh from the session's transcript (`transcript_path`) and its `subagents/*.jsonl`, deduplicated by `requestId`, and shows it after the session cost. `--sync` uses the `cost-state` entry's per-model token counts (`modelUsage`) when present, else the transcript's requests.
 
 ## Historical sync
 

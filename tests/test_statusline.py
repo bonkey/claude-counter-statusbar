@@ -171,14 +171,15 @@ class LiveRenderTests(IsolatedTestCase):
         self.render(payload(cost={"total_cost_usd": 1.0}, transcript_path=path))
         self.assertEqual(self.read_state()["billing_sessions"], {parent: 5.0, SID: 1.0})
 
-    def test_no_water_shows_and_stores_no_water(self):
+    def test_no_footprint_shows_and_stores_no_water(self):
         self.write_session()
         self.write_state(billing_sessions={SID: 1.0})
         out = self.render(payload(
             cost={"total_cost_usd": 1.0},
             transcript_path=os.path.join(self.transcripts, "proj", f"{SID}.jsonl"),
-        ), "--no-water")
-        self.assertNotIn(sl.WATER_ICON, out)
+        ), "--no-water", "--no-energy", "--no-co2")
+        for icon in (sl.WATER_ICON, sl.ENERGY_ICON, sl.CO2_ICON):
+            self.assertNotIn(icon, out)
         self.assertEqual(self.read_state()["billing_water"], {})
 
     def sync_spawns(self):
@@ -197,6 +198,71 @@ class LiveRenderTests(IsolatedTestCase):
         self.write_state(billing_sessions={SID: 1.0})
         self.render(payload(cost={"total_cost_usd": 2.0}))
         self.assertEqual(self.sync_spawns(), [])
+
+
+class FormatTests(unittest.TestCase):
+    def test_water_steps_from_milliliters_to_kiloliters(self):
+        for liters, text in [
+            (0, "0mL"), (0.0001, "1mL"), (0.605, "605mL"), (0.9996, "1000mL"),
+            (1.0, "1.0L"), (7.74, "7.7L"), (99.96, "100.0L"), (150.4, "150L"), (1400, "1.4kL"),
+        ]:
+            self.assertEqual(sl.fmt_water(liters), text)
+
+    def test_energy_steps_from_watt_hours_to_megawatt_hours(self):
+        for kwh, text in [(0, "0Wh"), (0.177, "177Wh"), (12.34, "12.3kWh"), (400.4, "400kWh"), (2500, "2.5MWh")]:
+            self.assertEqual(sl.fmt_energy(kwh), text)
+
+    def test_co2_steps_from_grams_to_tonnes(self):
+        for kg, text in [(0, "0g"), (0.062, "62g"), (1.25, "1.2kg"), (140.2, "140kg"), (1500, "1.5t")]:
+            self.assertEqual(sl.fmt_co2(kg), text)
+
+
+class FootprintTests(IsolatedTestCase):
+    def test_readme_worked_example(self):
+        # Fable 5.2: 10k plain input, 20k cache write, 120k cache read, 20k output
+        water = sl.estimate_water_liters("claude-fable-5-2", 150_000, 20_000, 120_000, 20_000)
+        kwh, co2 = sl.footprint(water)
+        self.assertEqual((sl.fmt_water(water), sl.fmt_energy(kwh), sl.fmt_co2(co2)), ("494mL", "142Wh", "50g"))
+
+    def render_session(self, *args):
+        """Render SID, one request in its transcript, beside 4 L of water stored for another session."""
+        self.write_transcript(f"proj/{SID}.jsonl", [assistant("req1", "claude-opus-5-5", {"output_tokens": 37_500})])
+        self.write_state(billing_sessions={SID: 1.0}, billing_water={"older": 4.0})
+        return self.render(payload(
+            cost={"total_cost_usd": 1.0},
+            transcript_path=os.path.join(self.transcripts, "proj", f"{SID}.jsonl"),
+        ), *args)
+
+    def test_session_and_month_show_water_energy_and_co2(self):
+        out = self.render_session()
+        water = self.read_state()["billing_water"][SID]
+        kwh, co2 = sl.footprint(water)
+        self.assertIn(f"{sl.WATER_ICON}{sl.fmt_water(water)} {sl.ENERGY_ICON}{sl.fmt_energy(kwh)} "
+                      f"{sl.CO2_ICON}{sl.fmt_co2(co2)}{sl.RESET}", out)
+        kwh, co2 = sl.footprint(4.0 + water)
+        self.assertIn(f"{sl.WATER_ICON}{sl.fmt_water(4.0 + water)}/mo {sl.ENERGY_ICON}{sl.fmt_energy(kwh)}/mo "
+                      f"{sl.CO2_ICON}{sl.fmt_co2(co2)}/mo", out)
+
+    def test_no_water_keeps_energy_and_co2(self):
+        out = self.render_session("--no-water")
+        self.assertNotIn(sl.WATER_ICON, out)
+        self.assertEqual(out.count(sl.ENERGY_ICON), 2)
+        self.assertEqual(out.count(sl.CO2_ICON), 2)
+        self.assertIn(SID, self.read_state()["billing_water"])
+
+    def test_no_energy_and_no_co2_keep_water(self):
+        out = self.render_session("--no-energy", "--no-co2")
+        self.assertEqual(out.count(sl.WATER_ICON), 2)
+        self.assertNotIn(sl.ENERGY_ICON, out)
+        self.assertNotIn(sl.CO2_ICON, out)
+
+    def test_nerd_icons_replace_the_emoji(self):
+        out = self.render_session("--icons=nerd")
+        for emoji, glyph in zip(sl.ICON_SETS["emoji"], sl.ICON_SETS["nerd"]):
+            self.assertNotIn(emoji, out)
+            self.assertIn(glyph, out)
+        self.render_session()
+        self.assertEqual(sl.WATER_ICON, "💧")
 
 
 def assistant(request_id, model, usage, session_id=SID):
@@ -236,7 +302,7 @@ class SyncTests(IsolatedTestCase):
 
     def test_cache_writes_without_split_count_as_one_hour(self):
         usage = {"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 1_000_000}
-        self.assertAlmostEqual(sl._estimate_cost_from_usage(usage, "claude-fable-5-1"), 20.0)
+        self.assertAlmostEqual(sl._estimate_cost_from_usage(usage, "claude-fable-5-2"), 16.0)
 
     def test_adds_advisor_tokens_at_the_advisors_model(self):
         # Top-level usage sums only the "message" iterations.
@@ -245,11 +311,11 @@ class SyncTests(IsolatedTestCase):
             "output_tokens": 1_000,
             "iterations": [
                 {"type": "message", "input_tokens": 0, "output_tokens": 1_000},
-                {"type": "advisor_message", "model": "claude-fable-5-1", "input_tokens": 100_000, "output_tokens": 2_000},
+                {"type": "advisor_message", "model": "claude-fable-5-2", "input_tokens": 100_000, "output_tokens": 2_000},
             ],
         }
-        # Opus output $20, Fable input $10 and output $50
-        expected = (1_000 * 20 + 100_000 * 10 + 2_000 * 50) / 1e6
+        # Opus output $20, Fable input $8 and output $40
+        expected = (1_000 * 20 + 100_000 * 8 + 2_000 * 40) / 1e6
         self.assertAlmostEqual(sl._estimate_cost_from_usage(usage, "claude-opus-5-5"), expected)
         self.assertGreater(
             sl._estimate_water_from_usage(usage, "claude-opus-5-5"),
