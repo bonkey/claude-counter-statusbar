@@ -188,6 +188,16 @@ Note that output tokens dominate the footprint even though input tokens dominate
 
 Treat it as an order-of-magnitude estimate: published figures span ~1000× depending on scope. [Google reports 0.26 mL per median Gemini prompt](https://cloud.google.com/blog/products/infrastructure/measuring-the-environmental-impact-of-ai-inference), counting onsite cooling only. [OpenAI's study](https://openai.com/index/how-much-water-and-electricity-does-ai-use/) reports a median ChatGPT or Codex query at 0.33 Wh, 0.002 mL of onsite water and 0.91 mL of power-plant water, and a mean query at 2.9 Wh, 0.97 mL and 11 mL; a few long agentic tasks pull the mean up. [Mistral's full lifecycle analysis](https://mistral.ai/news/our-contribution-to-a-global-environmental-standard-for-ai/) reports 45 mL per 400-token response, including amortized training and hardware. This estimate counts cooling and electricity generation, but not hardware manufacturing or training. Disable the figures with `--no-water`, `--no-energy` and `--no-co2`.
 
+**In everyday terms** — each column stands alone: by the factors above, 10 kWh goes with about 35 L and 3.5 kg, not 10 of each.
+
+| | Water (L) | Energy (kWh) | CO₂e (kg) |
+|---|-----------|--------------|-----------|
+| **10** | 2 toilet flushes | a fridge for 6 days, or a US home for 8 hours | 41 km in a gasoline car, or 85 km on a long-haul flight |
+| **100** | 2 laundry loads | a fridge for 2 months, or a US home for 3 days | 410 km by car, or 850 km by air |
+| **1000** | 16 showers, or one American's home use for 3 days | a fridge for 1.6 years, or a US home for 5 weeks | 4,100 km by car, or 8,500 km by air |
+
+Per item: [4.8 L a flush](https://www.epa.gov/watersense/residential-toilets), [53 L a load](https://www.energystar.gov/products/clothes_washers) (efficient models), [64 L a shower](https://www.epa.gov/sites/default/files/2017-02/documents/ws-ourwater-shower-better-learning-resource_0.pdf) and [310 L a day per American](https://www.epa.gov/watersense/statistics-and-facts); [618 kWh a year for a fridge](https://www.eia.gov/consumption/residential/data/2020/c&e/pdf/ce5.3b.pdf) and [10,791 kWh for a US home](https://www.eia.gov/tools/faqs/faq.php?id=97&t=3); [0.244 kg/km for a car](https://www.epa.gov/energy/greenhouse-gas-equivalencies-calculator-calculations-and-references) and [0.117 kg/km per economy passenger](https://www.gov.uk/government/publications/greenhouse-gas-reporting-conversion-factors-2026), including aviation's non-CO₂ warming. The household figures count water from the tap, the `💧` figure water evaporated.
+
 ### Pricing
 
 Model pricing (input, output, cache read, 5-minute and 1-hour cache write) is fetched automatically from [LiteLLM](https://github.com/BerriAI/litellm) and cached in `~/.claude/.claude-counter-pricing-cache.json` (refreshed every 24 hours). The refresh runs in a **detached background process** — the status line itself never makes a blocking network call, so a slow or failing network can't stall or garble rendering. (Attempts are throttled to once per hour and tracked in `~/.claude/.claude-counter-pricing-refresh`.)
