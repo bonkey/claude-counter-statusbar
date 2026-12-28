@@ -310,6 +310,35 @@ def fmt_tokens(n):
     return str(n)
 
 
+def fmt_window(n):
+    if n >= 1_000_000:
+        return f"{n // 1_000_000}M"
+    if n >= 1_000:
+        return f"{n // 1_000}k"
+    return str(n)
+
+
+def context_window_for(tokens, pct, full_size):
+    """The window that Claude Code's context percentage counts against.
+
+    With auto-compact on, that is the auto-compact window, which the status
+    line input does not name. The percentage is rounded to a whole number, so
+    several windows fit: prefer the full size, then the roundest one. None when
+    the percentage does not tell, at 0% or capped at 100%.
+    """
+    if not tokens or not 0 < pct < 100:
+        return None
+    low, high = tokens * 100 / (pct + 0.5), tokens * 100 / (pct - 0.5)
+    if low <= full_size <= high:
+        return full_size
+    exact = tokens * 100 / pct
+    for step in (100_000, 50_000, 10_000):
+        window = round(exact / step) * step
+        if low <= window <= high:
+            return window
+    return round(exact)
+
+
 def fmt_cost(usd):
     if usd >= 0.01:
         return f"{COST_ICON}{usd:.2f}"
@@ -925,8 +954,8 @@ def fetch_and_update_pricing(force=False):
     # Map model patterns to LiteLLM keys
     model_map = {
         "fable": "claude-fable-5-2",
-        "opus": "claude-opus-5-5",
-        "sonnet": "claude-sonnet-5-5",
+        "opus": "claude-opus-5-6",
+        "sonnet": "claude-sonnet-5-6",
         "haiku": "claude-haiku-5-5",
     }
 
@@ -1540,13 +1569,11 @@ def main():
     if water > 0:
         cost_str += f" {DIM}{' '.join(footprint_parts(water, args))}{RESET}"
 
-    if context_size >= 1_000_000:
-        ctx_size_label = f"{context_size // 1_000_000}M"
-    elif context_size >= 1_000:
-        ctx_size_label = f"{context_size // 1_000}k"
-    else:
-        ctx_size_label = str(context_size)
-    pct_part = f" {pct_str}/{ctx_size_label}" if args.percent else ""
+    window = context_window_for(total_input, used_pct, context_size)
+    window_label = f"/{fmt_window(window)}" if window else ""
+    if window and window != context_size:
+        window_label += f"{DIM}({fmt_window(context_size)}){RESET}"
+    pct_part = f" {pct_str}{window_label}" if args.percent else ""
     if args.style == "text":
         parts.append(f"{fmt_label('ctx')} ~{fmt_tokens(total_tokens)}{pct_part}{cost_str}")
     elif args.style == "off":

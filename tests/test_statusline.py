@@ -92,6 +92,30 @@ class LiveRenderTests(IsolatedTestCase):
         self.assertIn(f"{sl.COST_ICON}12.34", out)
         self.assertEqual(self.read_state()["billing_sessions"], {SID: 12.34})
 
+    def render_context(self, tokens, pct, size=1_000_000):
+        out = self.render(payload(context_window={
+            "total_input_tokens": tokens, "context_window_size": size, "used_percentage": pct,
+        }), "--style=off", "--no-pct-color")
+        return re.sub(r"\x1b\[[0-9;]*m", "", out)
+
+    def test_context_label_is_the_window_the_percentage_counts_against(self):
+        for tokens, pct, size, label in [
+            (75_629, 19, 1_000_000, "19%/400k(1M)"),   # auto-compact window
+            (12_000, 3, 1_000_000, "3%/400k(1M)"),
+            (87_500, 25, 1_000_000, "25%/350k(1M)"),
+            (300_000, 30, 1_000_000, "30%/1M\n"),    # full window
+            (15_000, 8, 200_000, "8%/200k\n"),
+        ]:
+            with self.subTest(tokens=tokens, pct=pct):
+                self.assertIn(label, self.render_context(tokens, pct, size))
+
+    def test_context_label_is_hidden_while_the_window_is_unknown(self):
+        for tokens, pct, shown in [(0, None, "0%"), (0, 0, "0%"), (420_000, 100, "100%")]:
+            with self.subTest(pct=pct):
+                out = self.render_context(tokens, pct)
+                self.assertIn(f"ctx {shown}", out)
+                self.assertNotIn(f"{shown}/", out)
+
     def test_month_total_adds_other_sessions(self):
         self.write_state(billing_sessions={"older": 100.0})
         out = self.render(payload(cost={"total_cost_usd": 12.34}))
